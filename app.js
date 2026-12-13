@@ -1,6 +1,6 @@
 /* StageDocs PWA — Offline Google Docs Setlist & Lyrics Reader */
 
-const APP_VERSION = "v21";
+const APP_VERSION = "v23";
 const DB_NAME = "StageDocsDB";
 const DB_VERSION = 1;
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/documents.readonly";
@@ -220,7 +220,7 @@ function renderParagraphElements(elements, linkedDocIds) {
     }
 
     if (el.textRun && el.textRun.content) {
-      let text = escapeHtml(el.textRun.content).replace(/\n/g, "");
+      let text = escapeHtml(el.textRun.content).replace(/\n/g, "").replace(/\u000b/g, "\n");
       if (!text) continue;
 
       const ts = el.textRun.textStyle || {};
@@ -254,6 +254,20 @@ function renderParagraphElements(elements, linkedDocIds) {
   return inner;
 }
 
+function buildParagraphIndentAttr(paragraphStyle) {
+  const ps = paragraphStyle || {};
+  const indentStartPt = (ps.indentStart && ps.indentStart.magnitude) || 0;
+  const indentFirstPt = (ps.indentFirstLine && ps.indentFirstLine.magnitude) || 0;
+  const styles = [];
+  if (indentStartPt > 0) {
+    styles.push(`padding-left: ${(indentStartPt / 18).toFixed(2)}em`);
+  }
+  if (indentFirstPt !== indentStartPt) {
+    styles.push(`text-indent: ${((indentFirstPt - indentStartPt) / 18).toFixed(2)}em`);
+  }
+  return styles.length ? ` style="${styles.join("; ")}"` : "";
+}
+
 function parseGoogleDocToHtml(docJson) {
   const linkedDocIds = new Set();
   const bodyContent = (docJson.body && docJson.body.content) || [];
@@ -272,7 +286,8 @@ function parseGoogleDocToHtml(docJson) {
       if (inner.trim() === "") {
         htmlParts.push(`<${tag}>&nbsp;</${tag}>`);
       } else {
-        htmlParts.push(`<${tag}>${inner}</${tag}>`);
+        const styleAttr = buildParagraphIndentAttr(p.paragraphStyle);
+        htmlParts.push(`<${tag}${styleAttr}>${inner}</${tag}>`);
       }
     } else if (block.table) {
       let tableHtml = `<table style="width:100%; border-collapse:collapse; margin: 12px 0;">`;
@@ -282,7 +297,8 @@ function parseGoogleDocToHtml(docJson) {
           let cellHtml = "";
           for (const cBlock of cell.content || []) {
             if (cBlock.paragraph) {
-              cellHtml += `<div>${renderParagraphElements(cBlock.paragraph.elements, linkedDocIds)}</div>`;
+              const styleAttr = buildParagraphIndentAttr(cBlock.paragraph.paragraphStyle);
+              cellHtml += `<div${styleAttr}>${renderParagraphElements(cBlock.paragraph.elements, linkedDocIds)}</div>`;
             }
           }
           tableHtml += `<td style="border:1px solid #2a3244; padding:6px;">${cellHtml}</td>`;
@@ -789,6 +805,25 @@ function applySongFilter() {
   }
 }
 
+function scrollActiveSongToTop() {
+  const list = document.getElementById("songList");
+  if (!list) return;
+  const activeItem = list.querySelector(".song-item.active:not(.hidden)");
+  if (!activeItem) return;
+  list.scrollTop = Math.max(0, activeItem.offsetTop - 8);
+}
+
+function setSidebarCollapsed(collapsed, { persist = true, delay = 220 } = {}) {
+  const sidebar = document.getElementById("sidebar");
+  if (!sidebar) return;
+  sidebar.classList.toggle("collapsed", collapsed);
+  if (!collapsed) requestAnimationFrame(scrollActiveSongToTop);
+  if (persist) {
+    dbPut("meta", { key: "sidebarCollapsed", value: collapsed }).catch((e) => console.warn(e));
+  }
+  if (delay > 0) setTimeout(recalcPagination, delay);
+}
+
 function renderSetSelector() {
   const sel = document.getElementById("setSelector");
   sel.innerHTML = "";
@@ -862,6 +897,7 @@ async function renderSidebar() {
   }
 
   applySongFilter();
+  requestAnimationFrame(scrollActiveSongToTop);
 }
 
 // --- Reader & Horizontal Pagination ---
@@ -960,8 +996,7 @@ function collapseSidebarIfNarrow() {
   const sidebar = document.getElementById("sidebar");
   if (!sidebar || sidebar.classList.contains("collapsed")) return;
   if (!isNarrowOrPortrait()) return;
-  sidebar.classList.add("collapsed");
-  setTimeout(recalcPagination, 220);
+  setSidebarCollapsed(true);
 }
 
 function initReaderSwipe() {
@@ -1298,6 +1333,18 @@ async function init() {
     state.activeSetId = (activeSetMeta && activeSetMeta.value) || state.sets[0].id;
   }
 
+  // Ripristina stato visibilità sidebar
+  const sidebarMeta = await dbGet("meta", "sidebarCollapsed");
+  if (sidebarMeta && typeof sidebarMeta.value === "boolean") {
+    const sidebar = document.getElementById("sidebar");
+    if (sidebar) {
+      sidebar.style.transition = "none";
+      setSidebarCollapsed(sidebarMeta.value, { persist: false, delay: 0 });
+      sidebar.offsetHeight;
+      sidebar.style.transition = "";
+    }
+  }
+
   await renderSidebar();
 
   // Apri ultimo documento visto se presente
@@ -1309,8 +1356,9 @@ async function init() {
 
   // Event Listeners UI
   document.getElementById("btnToggleSidebar").onclick = () => {
-    document.getElementById("sidebar").classList.toggle("collapsed");
-    setTimeout(recalcPagination, 220);
+    const sidebar = document.getElementById("sidebar");
+    if (!sidebar) return;
+    setSidebarCollapsed(!sidebar.classList.contains("collapsed"));
   };
 
   document.getElementById("setSelector").onchange = async (e) => {
@@ -1338,6 +1386,7 @@ async function init() {
         if (songFilterInput.value) {
           songFilterInput.value = "";
           applySongFilter();
+          requestAnimationFrame(scrollActiveSongToTop);
         } else {
           songFilterInput.blur();
         }
@@ -1348,6 +1397,7 @@ async function init() {
     btnClearSongFilter.onclick = () => {
       songFilterInput.value = "";
       applySongFilter();
+      requestAnimationFrame(scrollActiveSongToTop);
       songFilterInput.focus();
     };
   }

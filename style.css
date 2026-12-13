@@ -490,6 +490,15 @@ body.stage-mode .reader-pages {
   column-width: calc(100vw - 64px);
 }
 
+.reader-pages h1,
+.reader-pages h2,
+.reader-pages h3,
+.reader-pages p,
+.reader-pages td div {
+  white-space: pre-wrap;
+  tab-size: 8;
+}
+
 .reader-pages h1, .reader-pages h2, .reader-pages h3 {
   color: #93c5fd;
   margin: 0.35em 0 0.15em;
@@ -532,6 +541,11 @@ body.stage-mode .reader-pages {
 .empty-state h2 {
   color: var(--text);
   margin-bottom: 12px;
+  white-space: normal;
+}
+
+.empty-state p {
+  white-space: normal;
 }
 
 /* Footer */
