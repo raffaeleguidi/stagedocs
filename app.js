@@ -1,5 +1,6 @@
 /* StageDocs PWA — Offline Google Docs Setlist & Lyrics Reader */
 
+const APP_VERSION = "v21";
 const DB_NAME = "StageDocsDB";
 const DB_VERSION = 1;
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/documents.readonly";
@@ -951,6 +952,18 @@ function goPage(delta) {
   }
 }
 
+function isNarrowOrPortrait() {
+  return window.innerWidth <= 768 || window.matchMedia("(orientation: portrait)").matches;
+}
+
+function collapseSidebarIfNarrow() {
+  const sidebar = document.getElementById("sidebar");
+  if (!sidebar || sidebar.classList.contains("collapsed")) return;
+  if (!isNarrowOrPortrait()) return;
+  sidebar.classList.add("collapsed");
+  setTimeout(recalcPagination, 220);
+}
+
 function initReaderSwipe() {
   const viewport = document.getElementById("readerViewport");
   const pagesEl = document.getElementById("readerPages");
@@ -958,8 +971,33 @@ function initReaderSwipe() {
 
   let swipe = null;
   let suppressNextClick = false;
+  let touchStart = null;
 
   viewport.addEventListener("dragstart", (e) => e.preventDefault());
+
+  viewport.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchStart = { x: t.clientX, y: t.clientY, isEdge: t.clientX < 40 };
+    if (touchStart.isEdge && !e.target.closest("a, button, input, select, textarea")) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  viewport.addEventListener("touchmove", (e) => {
+    if (!touchStart || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = Math.abs(t.clientX - touchStart.x);
+    const dy = Math.abs(t.clientY - touchStart.y);
+    if (dx > 4 || touchStart.isEdge) {
+      e.preventDefault();
+    } else if (dy > 12) {
+      touchStart = null;
+    }
+  }, { passive: false });
+
+  viewport.addEventListener("touchend", () => { touchStart = null; });
+  viewport.addEventListener("touchcancel", () => { touchStart = null; });
 
   viewport.addEventListener("click", (e) => {
     if (!suppressNextClick) return;
@@ -1004,10 +1042,14 @@ function initReaderSwipe() {
       } catch (_) {}
     }
 
-    if (!current.active) return;
+    if (!current.active) {
+      if (commit) setTimeout(collapseSidebarIfNarrow, 0);
+      return;
+    }
 
     suppressNextClick = true;
     setTimeout(() => { suppressNextClick = false; }, 0);
+    collapseSidebarIfNarrow();
 
     if (!commit) {
       recalcPagination();
@@ -1483,8 +1525,20 @@ async function init() {
   });
 
   // Service Worker & Google Identity init
+  const versionLabel = document.getElementById("appVersionLabel");
+  if (versionLabel) versionLabel.textContent = `Versione ${APP_VERSION}`;
+
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch((e) => console.warn("SW non registrato:", e));
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let swRefreshing = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController || swRefreshing) return;
+      swRefreshing = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch((e) => console.warn("SW non registrato:", e));
   }
   updateNetworkStatus();
   setTimeout(initGoogleAuth, 600);

@@ -1,4 +1,4 @@
-const CACHE_NAME = "stagedocs-shell-v20";
+const CACHE_NAME = "stagedocs-shell-v21";
 const ASSETS = [
   "./",
   "./index.html",
@@ -9,7 +9,9 @@ const ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(ASSETS.map((url) => new Request(url, { cache: "no-cache" })))
+    )
   );
   self.skipWaiting();
 });
@@ -25,16 +27,25 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin || event.request.method !== "GET") return;
 
-  // Network-first: online scarica sempre i file aggiornati; offline usa la cache
+  // Network-first senza cache HTTP intermedia; offline usa la cache locale del SW
   event.respondWith(
-    fetch(event.request)
+    fetch(new Request(event.request.url, { cache: "no-cache" }))
       .then((resp) => {
-        const copy = resp.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        if (resp && resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
         return resp;
       })
-      .catch(() => caches.match(event.request))
+      .catch(async () => {
+        const cached = await caches.match(event.request, { ignoreSearch: true });
+        if (cached) return cached;
+        if (event.request.mode === "navigate") {
+          return caches.match("./index.html");
+        }
+        return undefined;
+      })
   );
 });
