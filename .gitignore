@@ -2,3 +2,4 @@
 
 # Stato locale degli agenti / runtime
 .codewhale/
+client_secret*

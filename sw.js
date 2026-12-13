@@ -1,4 +1,4 @@
-const CACHE_NAME = "stagedocs-shell-v1";
+const CACHE_NAME = "stagedocs-shell-v16";
 const ASSETS = [
   "./",
   "./index.html",
@@ -25,19 +25,16 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
 
-  // Non intercettare chiamate API Google o script OAuth esterni
-  if (url.origin !== self.location.origin) {
-    return;
-  }
-
+  // Network-first: online scarica sempre i file aggiornati; offline usa la cache
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return cached || fetch(event.request).then((resp) => {
+    fetch(event.request)
+      .then((resp) => {
         const copy = resp.clone();
         caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         return resp;
-      });
-    })
+      })
+      .catch(() => caches.match(event.request))
   );
 });

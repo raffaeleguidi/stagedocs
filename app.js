@@ -179,10 +179,19 @@ async function searchGoogleDocs(queryText) {
   return data.files || [];
 }
 
-function extractDocIdFromUrl(url) {
-  if (!url) return null;
-  const match = url.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/);
-  return match ? match[1] : null;
+function extractDocIdFromUrl(rawUrl) {
+  if (!rawUrl) return null;
+  let url = rawUrl;
+  const qMatch = url.match(/[?&]q=([^&]+)/);
+  if (qMatch && qMatch[1]) {
+    try {
+      url = decodeURIComponent(qMatch[1]);
+    } catch (_) {}
+  }
+  const docMatch = url.match(/(?:docs\.google\.com\/document|drive\.google\.com\/file)(?:\/u\/\d+)?\/d\/([a-zA-Z0-9_-]+)/);
+  if (docMatch) return docMatch[1];
+  const idMatch = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  return idMatch ? idMatch[1] : null;
 }
 
 function escapeHtml(str) {
@@ -191,6 +200,57 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function renderParagraphElements(elements, linkedDocIds) {
+  let inner = "";
+  for (const el of elements || []) {
+    if (el.richLink && el.richLink.richLinkProperties) {
+      const props = el.richLink.richLinkProperties;
+      const label = escapeHtml(props.title || props.uri || "Link");
+      const targetDocId = extractDocIdFromUrl(props.uri);
+      if (targetDocId) {
+        linkedDocIds.add(targetDocId);
+        inner += `<a href="#doc/${targetDocId}" class="doc-internal-link" data-doc-id="${targetDocId}">${label}</a>`;
+      } else if (props.uri) {
+        inner += `<a href="${escapeHtml(props.uri)}" class="doc-external-link" target="_blank" rel="noopener">${label}</a>`;
+      }
+      continue;
+    }
+
+    if (el.textRun && el.textRun.content) {
+      let text = escapeHtml(el.textRun.content).replace(/\n/g, "");
+      if (!text) continue;
+
+      const ts = el.textRun.textStyle || {};
+      if (ts.bold) text = `<strong>${text}</strong>`;
+      if (ts.italic) text = `<em>${text}</em>`;
+      if (ts.underline && !ts.link) text = `<u>${text}</u>`;
+
+      if (ts.foregroundColor && ts.foregroundColor.color && ts.foregroundColor.color.rgbColor) {
+        const rgb = ts.foregroundColor.color.rgbColor;
+        const r = Math.round((rgb.red || 0) * 255);
+        const g = Math.round((rgb.green || 0) * 255);
+        const b = Math.round((rgb.blue || 0) * 255);
+        // Evita testo nero su sfondo scuro
+        if (r + g + b > 140) {
+          text = `<span style="color: rgb(${r},${g},${b})">${text}</span>`;
+        }
+      }
+
+      if (ts.link && ts.link.url) {
+        const targetDocId = extractDocIdFromUrl(ts.link.url);
+        if (targetDocId) {
+          linkedDocIds.add(targetDocId);
+          text = `<a href="#doc/${targetDocId}" class="doc-internal-link" data-doc-id="${targetDocId}">${text}</a>`;
+        } else {
+          text = `<a href="${escapeHtml(ts.link.url)}" class="doc-external-link" target="_blank" rel="noopener">${text}</a>`;
+        }
+      }
+      inner += text;
+    }
+  }
+  return inner;
 }
 
 function parseGoogleDocToHtml(docJson) {
@@ -207,41 +267,7 @@ function parseGoogleDocToHtml(docJson) {
       else if (styleType === "HEADING_2" || styleType === "SUBTITLE") tag = "h2";
       else if (styleType === "HEADING_3") tag = "h3";
 
-      let inner = "";
-      for (const el of p.elements || []) {
-        if (el.textRun && el.textRun.content) {
-          let text = escapeHtml(el.textRun.content).replace(/\n/g, "");
-          if (!text) continue;
-
-          const ts = el.textRun.textStyle || {};
-          if (ts.bold) text = `<strong>${text}</strong>`;
-          if (ts.italic) text = `<em>${text}</em>`;
-          if (ts.underline && !ts.link) text = `<u>${text}</u>`;
-
-          if (ts.foregroundColor && ts.foregroundColor.color && ts.foregroundColor.color.rgbColor) {
-            const rgb = ts.foregroundColor.color.rgbColor;
-            const r = Math.round((rgb.red || 0) * 255);
-            const g = Math.round((rgb.green || 0) * 255);
-            const b = Math.round((rgb.blue || 0) * 255);
-            // Evita testo nero su sfondo scuro
-            if (r + g + b > 140) {
-              text = `<span style="color: rgb(${r},${g},${b})">${text}</span>`;
-            }
-          }
-
-          if (ts.link && ts.link.url) {
-            const targetDocId = extractDocIdFromUrl(ts.link.url);
-            if (targetDocId) {
-              linkedDocIds.add(targetDocId);
-              text = `<a href="#doc/${targetDocId}" class="doc-internal-link" data-doc-id="${targetDocId}">${text}</a>`;
-            } else {
-              text = `<a href="${escapeHtml(ts.link.url)}" class="doc-external-link" target="_blank" rel="noopener">${text}</a>`;
-            }
-          }
-          inner += text;
-        }
-      }
-
+      const inner = renderParagraphElements(p.elements, linkedDocIds);
       if (inner.trim() === "") {
         htmlParts.push(`<${tag}>&nbsp;</${tag}>`);
       } else {
@@ -252,17 +278,13 @@ function parseGoogleDocToHtml(docJson) {
       for (const row of block.table.tableRows || []) {
         tableHtml += "<tr>";
         for (const cell of row.tableCells || []) {
-          let cellText = "";
+          let cellHtml = "";
           for (const cBlock of cell.content || []) {
             if (cBlock.paragraph) {
-              for (const el of cBlock.paragraph.elements || []) {
-                if (el.textRun && el.textRun.content) {
-                  cellText += escapeHtml(el.textRun.content);
-                }
-              }
+              cellHtml += `<div>${renderParagraphElements(cBlock.paragraph.elements, linkedDocIds)}</div>`;
             }
           }
-          tableHtml += `<td style="border:1px solid #2a3244; padding:6px;">${cellText}</td>`;
+          tableHtml += `<td style="border:1px solid #2a3244; padding:6px;">${cellHtml}</td>`;
         }
         tableHtml += "</tr>";
       }
@@ -310,14 +332,28 @@ async function fetchAndStoreDoc(docId, { recursive = false, visited = new Set(),
   if (recursive && parsed.linkedDocIds.length > 0) {
     for (const childId of parsed.linkedDocIds) {
       try {
-        await fetchAndStoreDoc(childId, { recursive: false, visited, addToActiveSet });
+        await fetchAndStoreDoc(childId, {
+          recursive: false,
+          visited,
+          addToActiveSet: addToActiveSet || Boolean(state.activeSetId)
+        });
       } catch (err) {
         console.warn("Link collegato non scaricato:", childId, err);
       }
     }
+    await renderSidebar();
   }
 
   return record;
+}
+
+function openDocInGoogleDocsEdit(docId) {
+  if (!docId) {
+    showToast("Nessun documento selezionato.");
+    return;
+  }
+  const editUrl = `https://docs.google.com/document/d/${encodeURIComponent(docId)}/edit`;
+  window.open(editUrl, "_blank", "noopener,noreferrer");
 }
 
 // --- Setlist Management ---
@@ -360,15 +396,358 @@ async function removeDocFromSet(docId) {
   await renderSidebar();
 }
 
-async function moveDocInSet(index, delta) {
+let activeSongDrag = null;
+let songListAnnounceTimer = null;
+
+function announceSongOrder(message) {
+  const el = document.getElementById("songListAnnouncer");
+  if (!el) return;
+  el.textContent = "";
+  clearTimeout(songListAnnounceTimer);
+  songListAnnounceTimer = setTimeout(() => {
+    el.textContent = message;
+  }, 500);
+}
+
+function moveNodeBefore(container, item, referenceNode) {
+  if ("moveBefore" in Element.prototype) {
+    container.moveBefore(item, referenceNode);
+  } else if (referenceNode) {
+    referenceNode.before(item);
+  } else {
+    container.append(item);
+  }
+}
+
+function updateSongItemNumbers(list) {
   const set = getActiveSet();
   if (!set) return;
-  const target = index + delta;
-  if (target < 0 || target >= set.docIds.length) return;
-  const arr = set.docIds;
-  [arr[index], arr[target]] = [arr[target], arr[index]];
+  const items = [...list.children];
+  items.forEach((li, idx) => {
+    const titleSpan = li.querySelector(".song-item-title");
+    if (!titleSpan) return;
+    const rawTitle = li.dataset.docTitle || li.dataset.docId;
+    const isIndex = set.indexDocId === li.dataset.docId;
+    titleSpan.textContent = `${isIndex ? "📑 " : `${idx + 1}. `}${rawTitle}`;
+  });
+}
+
+async function persistSongOrderFromDom(list) {
+  const set = getActiveSet();
+  if (!set) return;
+  set.docIds = [...list.children].map((li) => li.dataset.docId).filter(Boolean);
+  updateSongItemNumbers(list);
   await dbPut("sets", set);
-  await renderSidebar();
+}
+
+function animateListFlip(list, oldRects, releasedItem = null, scrollDeltaY = 0) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (releasedItem) {
+    releasedItem.classList.add("is-settling");
+  }
+  const children = [...list.children];
+  let releasedAnim = null;
+  for (const child of children) {
+    const oldRect = oldRects.get(child);
+    if (!oldRect) continue;
+    const newRect = child.getBoundingClientRect();
+    const dx = oldRect.left - newRect.left;
+    const dy = oldRect.top - newRect.top - scrollDeltaY;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+    const anim = child.animate(
+      [{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }],
+      { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }
+    );
+    if (child === releasedItem) releasedAnim = anim;
+  }
+  if (releasedItem) {
+    if (releasedAnim) {
+      releasedAnim.finished
+        .catch(() => {})
+        .finally(() => {
+          if (!activeSongDrag || activeSongDrag.item !== releasedItem) {
+            releasedItem.classList.remove("is-settling");
+          }
+        });
+    } else {
+      releasedItem.classList.remove("is-settling");
+    }
+  }
+}
+
+function clearDropMarker(list) {
+  delete list.dataset.drop;
+  list.style.removeProperty("--drop-x");
+  list.style.removeProperty("--drop-y");
+  list.style.removeProperty("--drop-w");
+}
+
+function computeDropReferenceNode(list, draggedItem, clientY) {
+  const listRect = list.getBoundingClientRect();
+  const clampedY = Math.max(listRect.top, Math.min(clientY, listRect.bottom));
+  const pointerY = clampedY - listRect.top + list.scrollTop - list.clientTop;
+  for (const child of list.children) {
+    if (child === draggedItem) continue;
+    const mid = child.offsetTop + child.offsetHeight / 2;
+    if (pointerY < mid) return child;
+  }
+  return null;
+}
+
+function updateDropMarker(list, draggedItem, referenceNode) {
+  if (referenceNode === draggedItem.nextElementSibling) {
+    clearDropMarker(list);
+    return;
+  }
+  const siblings = [...list.children].filter((c) => c !== draggedItem);
+  if (siblings.length === 0) {
+    clearDropMarker(list);
+    return;
+  }
+  const nextIdx = referenceNode ? siblings.indexOf(referenceNode) : siblings.length;
+  const prevEl = nextIdx > 0 ? siblings[nextIdx - 1] : null;
+  const nextEl = nextIdx < siblings.length ? siblings[nextIdx] : null;
+
+  let y = 0;
+  if (prevEl && nextEl) {
+    y = (prevEl.getBoundingClientRect().bottom + nextEl.getBoundingClientRect().top) / 2;
+  } else if (nextEl) {
+    y = nextEl.getBoundingClientRect().top - 2;
+  } else if (prevEl) {
+    y = prevEl.getBoundingClientRect().bottom + 2;
+  }
+
+  const listRect = list.getBoundingClientRect();
+  list.style.setProperty("--drop-x", `${listRect.left + 8}px`);
+  list.style.setProperty("--drop-y", `${y}px`);
+  list.style.setProperty("--drop-w", `${Math.max(0, listRect.width - 16)}px`);
+  list.dataset.drop = "true";
+}
+
+function cleanupSongDrag(drag) {
+  activeSongDrag = null;
+  cancelAnimationFrame(drag.rafId);
+  drag.rafId = 0;
+  document.documentElement.classList.remove("is-dragging-list");
+  clearDropMarker(drag.list);
+  drag.item.classList.remove("is-dragging");
+  drag.item.style.translate = "";
+  if (drag.handle.hasPointerCapture(drag.pointerId)) {
+    try {
+      drag.handle.releasePointerCapture(drag.pointerId);
+    } catch (_) {}
+  }
+}
+
+function finishSongDrag(commit) {
+  const drag = activeSongDrag;
+  if (!drag) return;
+  const { list, item, referenceNode, startScrollTop } = drag;
+
+  item.getAnimations().forEach((a) => a.finish());
+  const oldScrollTop = list.scrollTop;
+  const oldRects = new Map();
+  for (const child of list.children) {
+    oldRects.set(child, child.getBoundingClientRect());
+  }
+
+  cleanupSongDrag(drag);
+
+  if (!commit) {
+    list.scrollTop = startScrollTop;
+    item.scrollIntoView({ block: "nearest", inline: "nearest" });
+    animateListFlip(list, oldRects, item, list.scrollTop - oldScrollTop);
+    announceSongOrder("Riordino annullato");
+    return;
+  }
+
+  if (referenceNode !== item.nextElementSibling) {
+    moveNodeBefore(list, item, referenceNode);
+    item.scrollIntoView({ block: "nearest", inline: "nearest" });
+    animateListFlip(list, oldRects, item, list.scrollTop - oldScrollTop);
+    persistSongOrderFromDom(list);
+    const pos = [...list.children].indexOf(item) + 1;
+    announceSongOrder(`${item.dataset.docTitle || "Brano"} spostato alla posizione ${pos}`);
+  } else {
+    animateListFlip(list, oldRects, item, 0);
+  }
+}
+
+function initSongDragListeners() {
+  if (initSongDragListeners.initialized) return;
+  initSongDragListeners.initialized = true;
+
+  document.addEventListener("pointermove", (e) => {
+    const drag = activeSongDrag;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    drag.lastClientY = e.clientY;
+    const dy = e.clientY - drag.startY + (drag.list.scrollTop - drag.startScrollTop);
+    drag.item.style.translate = `0 ${dy}px`;
+    drag.referenceNode = computeDropReferenceNode(drag.list, drag.item, e.clientY);
+    updateDropMarker(drag.list, drag.item, drag.referenceNode);
+  });
+
+  document.addEventListener("pointerup", (e) => {
+    const drag = activeSongDrag;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    finishSongDrag(true);
+  });
+
+  document.addEventListener("pointercancel", (e) => {
+    const drag = activeSongDrag;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    finishSongDrag(false);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (activeSongDrag && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      finishSongDrag(false);
+    }
+  });
+}
+
+function startSongPointerDrag(e, list, item, handle) {
+  if (e.button !== 0 && e.pointerType === "mouse") return;
+  if (activeSongDrag) return;
+  e.preventDefault();
+  e.stopPropagation();
+
+  item.getAnimations().forEach((a) => a.finish());
+  item.classList.remove("is-settling");
+
+  const drag = {
+    pointerId: e.pointerId,
+    list,
+    item,
+    handle,
+    startY: e.clientY,
+    lastClientY: e.clientY,
+    startScrollTop: list.scrollTop,
+    itemHeight: item.offsetHeight || 40,
+    referenceNode: item.nextElementSibling,
+    rafId: 0,
+    lastFrame: performance.now()
+  };
+
+  activeSongDrag = drag;
+  document.documentElement.classList.add("is-dragging-list");
+  item.classList.add("is-dragging");
+  try {
+    handle.setPointerCapture(e.pointerId);
+  } catch (_) {}
+
+  const stepAutoScroll = (now) => {
+    if (!activeSongDrag || activeSongDrag !== drag) return;
+    const dt = Math.min(32, now - drag.lastFrame) / 16.67;
+    drag.lastFrame = now;
+
+    if (list.scrollHeight > list.clientHeight) {
+      const rect = list.getBoundingClientRect();
+      const edge = Math.min(drag.itemHeight, rect.height / 3);
+      let speed = 0;
+      if (drag.lastClientY < rect.top + edge) {
+        const dist = rect.top + edge - drag.lastClientY;
+        speed = -Math.min(18, Math.max(2, (dist / edge) * 10));
+      } else if (drag.lastClientY > rect.bottom - edge) {
+        const dist = drag.lastClientY - (rect.bottom - edge);
+        speed = Math.min(18, Math.max(2, (dist / edge) * 10));
+      }
+      if (speed !== 0) {
+        const prevScroll = list.scrollTop;
+        list.scrollTop += speed * dt;
+        if (list.scrollTop !== prevScroll) {
+          const dy = drag.lastClientY - drag.startY + (list.scrollTop - drag.startScrollTop);
+          drag.item.style.translate = `0 ${dy}px`;
+          drag.referenceNode = computeDropReferenceNode(list, drag.item, drag.lastClientY);
+          updateDropMarker(list, drag.item, drag.referenceNode);
+        }
+      }
+    }
+    drag.rafId = requestAnimationFrame(stepAutoScroll);
+  };
+  drag.rafId = requestAnimationFrame(stepAutoScroll);
+}
+
+function attachSongKeyboardReorder(list, li, handle) {
+  let grabbed = false;
+  let originalNextSibling = null;
+  let ignoreBlur = false;
+
+  const setGrabbed = (next) => {
+    grabbed = next;
+    handle.setAttribute("aria-pressed", String(next));
+    li.classList.toggle("is-grabbed", next);
+  };
+
+  const performKeyboardMove = (referenceNode) => {
+    const oldScrollTop = list.scrollTop;
+    const oldRects = new Map();
+    for (const child of list.children) {
+      oldRects.set(child, child.getBoundingClientRect());
+    }
+    ignoreBlur = true;
+    moveNodeBefore(list, li, referenceNode);
+    li.scrollIntoView({ block: "nearest", inline: "nearest" });
+    handle.focus({ preventScroll: true });
+    ignoreBlur = false;
+    animateListFlip(list, oldRects, null, list.scrollTop - oldScrollTop);
+  };
+
+  handle.addEventListener("keydown", async (e) => {
+    if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!grabbed) {
+        originalNextSibling = li.nextElementSibling;
+        setGrabbed(true);
+        const pos = [...list.children].indexOf(li) + 1;
+        announceSongOrder(`${li.dataset.docTitle || "Brano"} preso, posizione ${pos} di ${list.children.length}. Usa frecce su/giù per spostare, Spazio per rilasciare, Esc per annullare.`);
+      } else {
+        setGrabbed(false);
+        const pos = [...list.children].indexOf(li) + 1;
+        announceSongOrder(`${li.dataset.docTitle || "Brano"} rilasciato alla posizione ${pos}`);
+      }
+      return;
+    }
+
+    if (!grabbed) return;
+
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      const prev = li.previousElementSibling;
+      if (!prev) return;
+      performKeyboardMove(prev);
+      await persistSongOrderFromDom(list);
+      const pos = [...list.children].indexOf(li) + 1;
+      announceSongOrder(`Spostato alla posizione ${pos} di ${list.children.length}`);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = li.nextElementSibling;
+      if (!next) return;
+      performKeyboardMove(next.nextElementSibling);
+      await persistSongOrderFromDom(list);
+      const pos = [...list.children].indexOf(li) + 1;
+      announceSongOrder(`Spostato alla posizione ${pos} di ${list.children.length}`);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setGrabbed(false);
+      if (originalNextSibling !== li.nextElementSibling) {
+        performKeyboardMove(originalNextSibling);
+        await persistSongOrderFromDom(list);
+      }
+      announceSongOrder("Riordino annullato");
+    }
+  });
+
+  handle.addEventListener("blur", () => {
+    if (ignoreBlur || !grabbed) return;
+    setGrabbed(false);
+  });
 }
 
 function renderSetSelector() {
@@ -390,40 +769,56 @@ async function renderSidebar() {
   renderSetSelector();
 
   const list = document.getElementById("songList");
+  initSongDragListeners();
   list.innerHTML = "";
 
   for (let i = 0; i < set.docIds.length; i++) {
     const docId = set.docIds[i];
     const doc = await dbGet("docs", docId);
+    const titleText = doc ? doc.title : docId;
     const li = document.createElement("li");
     li.className = "song-item" + (docId === state.activeDocId ? " active" : "");
+    li.dataset.docId = docId;
+    li.dataset.docTitle = titleText;
+    li.onclick = () => openDocument(docId);
+
+    const handle = document.createElement("button");
+    handle.type = "button";
+    handle.className = "song-drag-handle";
+    handle.textContent = "⋮⋮";
+    handle.title = "Trascina o premi Spazio per riordinare";
+    handle.setAttribute("aria-label", `Riordina ${titleText}`);
+    handle.setAttribute("aria-pressed", "false");
+    handle.onclick = (e) => e.stopPropagation();
+    handle.addEventListener("pointerdown", (e) => startSongPointerDrag(e, list, li, handle));
+    handle.addEventListener("lostpointercapture", (e) => {
+      if (activeSongDrag && activeSongDrag.pointerId === e.pointerId && activeSongDrag.handle === handle) {
+        finishSongDrag(false);
+      }
+    });
+    attachSongKeyboardReorder(list, li, handle);
 
     const isIndex = set.indexDocId === docId;
     const titleSpan = document.createElement("span");
     titleSpan.className = "song-item-title";
-    titleSpan.textContent = `${isIndex ? "📑 " : `${i + 1}. `}${doc ? doc.title : docId}`;
-    titleSpan.onclick = () => openDocument(docId);
+    titleSpan.style.pointerEvents = "none";
+    titleSpan.textContent = `${isIndex ? "📑 " : `${i + 1}. `}${titleText}`;
 
     const actions = document.createElement("div");
     actions.className = "song-item-actions";
 
-    const btnUp = document.createElement("button");
-    btnUp.textContent = "↑";
-    btnUp.title = "Sposta su";
-    btnUp.onclick = (e) => { e.stopPropagation(); moveDocInSet(i, -1); };
-
-    const btnDown = document.createElement("button");
-    btnDown.textContent = "↓";
-    btnDown.title = "Sposta giù";
-    btnDown.onclick = (e) => { e.stopPropagation(); moveDocInSet(i, 1); };
+    const btnEdit = document.createElement("button");
+    btnEdit.textContent = "✎";
+    btnEdit.title = "Modifica su Google Docs";
+    btnEdit.onclick = (e) => { e.stopPropagation(); openDocInGoogleDocsEdit(docId); };
 
     const btnDel = document.createElement("button");
     btnDel.textContent = "✕";
     btnDel.title = "Rimuovi dal set";
     btnDel.onclick = (e) => { e.stopPropagation(); removeDocFromSet(docId); };
 
-    actions.append(btnUp, btnDown, btnDel);
-    li.append(titleSpan, actions);
+    actions.append(btnEdit, btnDel);
+    li.append(handle, titleSpan, actions);
     list.appendChild(li);
   }
 }
@@ -471,17 +866,23 @@ async function openDocument(docId) {
   requestAnimationFrame(() => recalcPagination());
 }
 
-function recalcPagination() {
+function getReaderMetrics() {
   const viewport = document.getElementById("readerViewport");
   const pagesEl = document.getElementById("readerPages");
-  if (!viewport || !pagesEl) return;
+  if (!viewport || !pagesEl) return null;
 
   const viewportStyles = getComputedStyle(viewport);
   const padLeft = parseFloat(viewportStyles.paddingLeft) || 0;
   const padRight = parseFloat(viewportStyles.paddingRight) || 0;
   const innerWidth = viewport.clientWidth - padLeft - padRight;
   const gap = 64;
-  const stepWidth = innerWidth + gap;
+  return { viewport, pagesEl, innerWidth, gap, stepWidth: innerWidth + gap };
+}
+
+function recalcPagination() {
+  const metrics = getReaderMetrics();
+  if (!metrics) return;
+  const { pagesEl, innerWidth, gap, stepWidth } = metrics;
 
   pagesEl.style.columnWidth = `${innerWidth}px`;
   pagesEl.style.columnGap = `${gap}px`;
@@ -503,8 +904,130 @@ function goPage(delta) {
     state.currentPage = next;
     recalcPagination();
   } else if (delta > 0 && next >= state.totalPages) {
+    recalcPagination();
     showToast("Fine brano", 900);
+  } else {
+    recalcPagination();
   }
+}
+
+function initReaderSwipe() {
+  const viewport = document.getElementById("readerViewport");
+  const pagesEl = document.getElementById("readerPages");
+  if (!viewport || !pagesEl) return;
+
+  let swipe = null;
+  let suppressNextClick = false;
+
+  viewport.addEventListener("dragstart", (e) => e.preventDefault());
+
+  viewport.addEventListener("click", (e) => {
+    if (!suppressNextClick) return;
+    suppressNextClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+
+  viewport.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (swipe) return;
+    if (!document.getElementById("modalSearch").classList.contains("hidden")) return;
+    if (!document.getElementById("modalSettings").classList.contains("hidden")) return;
+    if (e.target.closest("button, input, select, textarea")) return;
+
+    const metrics = getReaderMetrics();
+    if (!metrics || metrics.stepWidth <= 0) return;
+
+    swipe = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: performance.now(),
+      dx: 0,
+      active: false,
+      cancelled: false,
+      stepWidth: metrics.stepWidth,
+      baseOffset: state.currentPage * metrics.stepWidth
+    };
+  });
+
+  const endSwipe = (commit) => {
+    if (!swipe) return;
+    const current = swipe;
+    swipe = null;
+
+    pagesEl.classList.remove("is-dragging");
+    viewport.classList.remove("is-swiping");
+    if (viewport.hasPointerCapture(current.pointerId)) {
+      try {
+        viewport.releasePointerCapture(current.pointerId);
+      } catch (_) {}
+    }
+
+    if (!current.active) return;
+
+    suppressNextClick = true;
+    setTimeout(() => { suppressNextClick = false; }, 0);
+
+    if (!commit) {
+      recalcPagination();
+      return;
+    }
+
+    const dt = Math.max(1, performance.now() - current.startTime);
+    const velocity = current.dx / dt;
+    const distThreshold = Math.min(90, current.stepWidth * 0.18);
+    const shouldTurn = Math.abs(current.dx) >= distThreshold || (Math.abs(velocity) >= 0.35 && Math.abs(current.dx) >= 24);
+
+    if (shouldTurn && current.dx < 0) {
+      goPage(1);
+    } else if (shouldTurn && current.dx > 0) {
+      goPage(-1);
+    } else {
+      recalcPagination();
+    }
+  };
+
+  viewport.addEventListener("pointermove", (e) => {
+    if (!swipe || e.pointerId !== swipe.pointerId || swipe.cancelled) return;
+    const dx = e.clientX - swipe.startX;
+    const dy = e.clientY - swipe.startY;
+
+    if (!swipe.active) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        swipe.cancelled = true;
+        return;
+      }
+      if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
+      swipe.active = true;
+      pagesEl.classList.add("is-dragging");
+      viewport.classList.add("is-swiping");
+      try {
+        viewport.setPointerCapture(e.pointerId);
+      } catch (_) {}
+    }
+
+    swipe.dx = dx;
+    const atStartEdge = state.currentPage === 0 && dx > 0;
+    const atEndEdge = state.currentPage >= state.totalPages - 1 && dx < 0;
+    const visualDx = (atStartEdge || atEndEdge) ? dx * 0.25 : dx;
+    pagesEl.style.transform = `translateX(${-swipe.baseOffset + visualDx}px)`;
+  });
+
+  viewport.addEventListener("pointerup", (e) => {
+    if (!swipe || e.pointerId !== swipe.pointerId) return;
+    endSwipe(!swipe.cancelled);
+  });
+
+  viewport.addEventListener("pointercancel", (e) => {
+    if (!swipe || e.pointerId !== swipe.pointerId) return;
+    endSwipe(false);
+  });
+
+  viewport.addEventListener("lostpointercapture", (e) => {
+    if (!swipe || e.pointerId !== swipe.pointerId) return;
+    endSwipe(false);
+  });
 }
 
 function goSongInSet(delta) {
@@ -540,7 +1063,7 @@ async function refreshCurrentDoc() {
   }
   try {
     showToast("Aggiornamento brano in corso...");
-    const updated = await fetchAndStoreDoc(state.activeDocId, { recursive: true });
+    const updated = await fetchAndStoreDoc(state.activeDocId, { recursive: true, addToActiveSet: true });
     if (updated) {
       await openDocument(updated.id);
       showToast(`Aggiornato: ${updated.title}`);
@@ -561,7 +1084,7 @@ async function refreshEntireSet() {
     let count = 0;
     for (const docId of [...set.docIds]) {
       showToast(`Sync (${count + 1}/${set.docIds.length})...`, 4000);
-      await fetchAndStoreDoc(docId, { recursive: true, visited, addToActiveSet: false });
+      await fetchAndStoreDoc(docId, { recursive: true, visited, addToActiveSet: true });
       count++;
     }
     if (state.activeDocId) {
@@ -618,6 +1141,7 @@ function normalizeKey(e) {
 }
 
 window.addEventListener("keydown", (e) => {
+  if (activeSongDrag) return;
   // Ignora quando si scrive negli input dei modali
   if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
   if (!document.getElementById("modalSearch").classList.contains("hidden")) return;
@@ -746,8 +1270,27 @@ async function init() {
     }
     await dbPut("sets", set);
     await renderSidebar();
-    showToast("Documento impostato come Indice del set!");
+
+    if (navigator.onLine) {
+      try {
+        showToast("Indice impostato. Scarico i brani collegati...");
+        const updated = await fetchAndStoreDoc(state.activeDocId, { recursive: true, addToActiveSet: true });
+        if (updated) {
+          await openDocument(updated.id);
+          showToast(`Indice pronto (${updated.linkedDocIds.length} link trovati)!`);
+        }
+      } catch (err) {
+        showToast("Indice impostato (sync link: " + err.message + ")");
+      }
+    } else {
+      showToast("Documento impostato come Indice del set!");
+    }
   };
+
+  const btnEditCurrent = document.getElementById("btnEditCurrent");
+  if (btnEditCurrent) {
+    btnEditCurrent.onclick = () => openDocInGoogleDocsEdit(state.activeDocId);
+  }
 
   document.getElementById("btnRefreshCurrent").onclick = refreshCurrentDoc;
   document.getElementById("btnRefreshSet").onclick = refreshEntireSet;
@@ -756,6 +1299,7 @@ async function init() {
 
   document.getElementById("btnPrevPage").onclick = () => goPage(-1);
   document.getElementById("btnNextPage").onclick = () => goPage(1);
+  initReaderSwipe();
   document.getElementById("btnPrevSong").onclick = () => goSongInSet(-1);
   document.getElementById("btnNextSong").onclick = () => goSongInSet(1);
   document.getElementById("btnGoIndex").onclick = goToIndexDoc;

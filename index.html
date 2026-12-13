@@ -16,20 +16,16 @@
       <div class="topbar-left">
         <button class="btn-icon" id="btnToggleSidebar" title="Setlist e Brani">☰</button>
         <div class="brand">
-          <span class="brand-title" id="currentDocTitle">StageDocs</span>
+          <span class="brand-title" id="currentDocTitle">Nessun brano</span>
           <span class="badge" id="networkBadge">Offline</span>
         </div>
       </div>
 
       <div class="topbar-center">
-        <select id="setSelector" class="select-set" title="Seleziona Setlist"></select>
-        <button class="btn btn-sm" id="btnNewSet" title="Nuovo Set">+ Set</button>
+        <span class="app-title">StageDocs</span>
       </div>
 
       <div class="topbar-right">
-        <button class="btn btn-sm" id="btnSearchDrive" title="Cerca su Google Docs">🔍 Docs</button>
-        <button class="btn btn-sm" id="btnRefreshCurrent" title="Aggiorna documento corrente">↻ Brano</button>
-        <button class="btn btn-sm btn-accent" id="btnRefreshSet" title="Aggiorna tutti i brani del set">↻ Tutto il Set</button>
         <button class="btn-icon" id="btnStageMode" title="Modalità Palco (F11 / Schermo intero)">🎤</button>
         <button class="btn-icon" id="btnSettings" title="Impostazioni OAuth e Tasti">⚙️</button>
       </div>
@@ -39,6 +35,18 @@
     <div class="workspace">
       <!-- Sidebar Setlist -->
       <aside class="sidebar" id="sidebar">
+        <div class="sidebar-top-actions">
+          <button class="btn btn-sm" id="btnSearchDrive" title="Cerca su Google Docs">🔍 Docs</button>
+          <button class="btn btn-sm" id="btnEditCurrent" title="Apri brano corrente in modifica su Google Docs">✏️ Edit</button>
+          <button class="btn btn-sm" id="btnRefreshCurrent" title="Aggiorna documento corrente">↻ Brano</button>
+        </div>
+        <div class="sidebar-set-controls">
+          <div class="sidebar-set-row">
+            <select id="setSelector" class="select-set" title="Seleziona Setlist"></select>
+            <button class="btn btn-sm" id="btnNewSet" title="Nuovo Set">+ Set</button>
+          </div>
+          <button class="btn btn-sm btn-accent btn-full" id="btnRefreshSet" title="Aggiorna tutti i brani del set">↻ Tutto il Set</button>
+        </div>
         <div class="sidebar-header">
           <strong id="sidebarSetName">Setlist</strong>
           <div class="sidebar-actions">
@@ -49,6 +57,7 @@
         <div class="sidebar-sub">
           <button class="btn btn-xs btn-full" id="btnSetAsIndex" title="Imposta documento aperto come Indice del set">📌 Imposta brano aperto come Indice</button>
         </div>
+        <div id="songListAnnouncer" class="sr-only" aria-live="polite"></div>
         <ul class="song-list" id="songList"></ul>
       </aside>
 
