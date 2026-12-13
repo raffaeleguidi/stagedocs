@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b0d12" />
+  <title>StageDocs — Offline Lyrics & Setlist Reader</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./style.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <div id="app">
+    <!-- Top Bar -->
+    <header class="topbar" id="topbar">
+      <div class="topbar-left">
+        <button class="btn-icon" id="btnToggleSidebar" title="Setlist e Brani">☰</button>
+        <div class="brand">
+          <span class="brand-title" id="currentDocTitle">StageDocs</span>
+          <span class="badge" id="networkBadge">Offline</span>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <select id="setSelector" class="select-set" title="Seleziona Setlist"></select>
+        <button class="btn btn-sm" id="btnNewSet" title="Nuovo Set">+ Set</button>
+      </div>
+
+      <div class="topbar-right">
+        <button class="btn btn-sm" id="btnSearchDrive" title="Cerca su Google Docs">🔍 Docs</button>
+        <button class="btn btn-sm" id="btnRefreshCurrent" title="Aggiorna documento corrente">↻ Brano</button>
+        <button class="btn btn-sm btn-accent" id="btnRefreshSet" title="Aggiorna tutti i brani del set">↻ Tutto il Set</button>
+        <button class="btn-icon" id="btnStageMode" title="Modalità Palco (F11 / Schermo intero)">🎤</button>
+        <button class="btn-icon" id="btnSettings" title="Impostazioni OAuth e Tasti">⚙️</button>
+      </div>
+    </header>
+
+    <!-- Main Layout -->
+    <div class="workspace">
+      <!-- Sidebar Setlist -->
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+          <strong id="sidebarSetName">Setlist</strong>
+          <div class="sidebar-actions">
+            <button class="btn btn-xs" id="btnRenameSet" title="Rinomina set">✏️</button>
+            <button class="btn btn-xs btn-danger" id="btnDeleteSet" title="Elimina set">🗑️</button>
+          </div>
+        </div>
+        <div class="sidebar-sub">
+          <button class="btn btn-xs btn-full" id="btnSetAsIndex" title="Imposta documento aperto come Indice del set">📌 Imposta brano aperto come Indice</button>
+        </div>
+        <ul class="song-list" id="songList"></ul>
+      </aside>
+
+      <!-- Stage Reader Viewport -->
+      <main class="reader-container" id="readerContainer">
+        <div class="reader-viewport" id="readerViewport">
+          <div class="reader-pages" id="readerPages">
+            <div class="empty-state">
+              <h2>Pronto per il palco</h2>
+              <p>1. Apri ⚙️ <strong>Impostazioni</strong> e inserisci il tuo <strong>Google OAuth Client ID</strong>.</p>
+              <p>2. Premi 🔍 <strong>Docs</strong> per cercare e aggiungere i tuoi testi o la pagina Indice.</p>
+              <p>3. Prima di suonare, premi ↻ <strong>Tutto il Set</strong> per salvare tutto in locale (inclusi i link interni).</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Exit Stage Mode Button -->
+        <button class="btn-exit-stage hidden" id="btnExitStage" title="Esci da modalità palco (Esc)">✕ Esci Palco</button>
+
+        <!-- Bottom Stage Controls -->
+        <footer class="stage-footer" id="stageFooter">
+          <div class="footer-left">
+            <button class="btn btn-nav" id="btnPrevSong" title="Brano precedente">⏮ Brano</button>
+            <button class="btn btn-nav" id="btnGoIndex" title="Vai all'Indice del set">📑 Indice</button>
+            <button class="btn btn-nav" id="btnNextSong" title="Brano successivo">Brano ⏭</button>
+          </div>
+
+          <div class="footer-center">
+            <button class="btn btn-page" id="btnPrevPage">◀ Pagina</button>
+            <span class="page-indicator" id="pageIndicator">Pag. 1 / 1</span>
+            <button class="btn btn-page" id="btnNextPage">Pagina ▶</button>
+          </div>
+
+          <div class="footer-right">
+            <button class="btn btn-xs" id="btnFontMinus" title="Riduci testo">A-</button>
+            <span id="fontSizeLabel">24px</span>
+            <button class="btn btn-xs" id="btnFontPlus" title="Ingrandisci testo">A+</button>
+            <span class="sync-info" id="syncInfo">Mai sincronizzato</span>
+          </div>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal: Ricerca Google Docs -->
+  <div class="modal hidden" id="modalSearch">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Cerca su Google Docs</h3>
+        <button class="btn-icon" data-close="modalSearch">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="search-bar">
+          <input type="text" id="driveSearchInput" placeholder="Titolo brano o indice (lascia vuoto per recenti)..." />
+          <button class="btn btn-accent" id="btnExecuteSearch">Cerca</button>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="chkFollowLinks" checked />
+          <span>Scarica automaticamente anche tutti i Google Docs linkati all'interno (ideale per l'Indice)</span>
+        </label>
+        <div id="searchStatus" class="status-text"></div>
+        <ul class="search-results" id="searchResults"></ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Impostazioni OAuth & Tasti -->
+  <div class="modal hidden" id="modalSettings">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Impostazioni Google OAuth & Comandi</h3>
+        <button class="btn-icon" data-close="modalSettings">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="inputClientId">Google OAuth 2.0 Client ID (.apps.googleusercontent.com)</label>
+          <input type="text" id="inputClientId" placeholder="1234567890-xxxxx.apps.googleusercontent.com" />
+        </div>
+        <div class="auth-row">
+          <button class="btn btn-accent" id="btnGoogleAuth">Connetti Account Google</button>
+          <span id="authStatus" class="status-text">Non connesso</span>
+        </div>
+
+        <hr />
+        <h4>Mappatura Tasti / Pedale</h4>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>Pagina Successiva (separati da virgola)</label>
+            <input type="text" id="keyNextPage" value="ArrowRight,PageDown,Space,ArrowDown" />
+          </div>
+          <div class="form-group">
+            <label>Pagina Precedente (separati da virgola)</label>
+            <input type="text" id="keyPrevPage" value="ArrowLeft,PageUp,ArrowUp" />
+          </div>
+          <div class="form-group">
+            <label>Brano Successivo</label>
+            <input type="text" id="keyNextSong" value="n,N" />
+          </div>
+          <div class="form-group">
+            <label>Brano Precedente</label>
+            <input type="text" id="keyPrevSong" value="p,P" />
+          </div>
+          <div class="form-group">
+            <label>Torna all'Indice del Set</label>
+            <input type="text" id="keyGoIndex" value="i,I,Home" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-accent" id="btnSaveSettings">Salva Impostazioni</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notifiche -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

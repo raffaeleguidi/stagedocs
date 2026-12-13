@@ -1,0 +1,4 @@
+.DS_Store
+
+# Stato locale degli agenti / runtime
+.codewhale/

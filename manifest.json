@@ -1,0 +1,10 @@
+{
+  "name": "StageDocs — Offline Lyrics & Setlist Reader",
+  "short_name": "StageDocs",
+  "description": "Lettore offline di Google Docs per testi sul palco con setlist, link interni e volta pagina da tastiera/pedale.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b0d12",
+  "theme_color": "#0b0d12",
+  "orientation": "any"
+}
