@@ -750,6 +750,44 @@ function attachSongKeyboardReorder(list, li, handle) {
   });
 }
 
+function normalizeSearchText(str) {
+  return (str || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function applySongFilter() {
+  const input = document.getElementById("songFilterInput");
+  const clearBtn = document.getElementById("btnClearSongFilter");
+  const list = document.getElementById("songList");
+  if (!input || !list) return;
+
+  const rawQuery = input.value.trim();
+  const query = normalizeSearchText(rawQuery);
+  if (clearBtn) clearBtn.classList.toggle("hidden", !rawQuery);
+  list.classList.toggle("is-filtered", Boolean(query));
+
+  const existingEmpty = list.querySelector(".song-list-empty");
+  if (existingEmpty) existingEmpty.remove();
+
+  const items = [...list.querySelectorAll(".song-item")];
+  let visibleCount = 0;
+  for (const li of items) {
+    const title = normalizeSearchText(li.dataset.docTitle || "");
+    const matches = !query || title.includes(query);
+    li.classList.toggle("hidden", !matches);
+    if (matches) visibleCount++;
+  }
+
+  if (query && items.length > 0 && visibleCount === 0) {
+    const emptyLi = document.createElement("li");
+    emptyLi.className = "song-list-empty";
+    emptyLi.textContent = "Nessun brano trovato";
+    list.appendChild(emptyLi);
+  }
+}
+
 function renderSetSelector() {
   const sel = document.getElementById("setSelector");
   sel.innerHTML = "";
@@ -821,6 +859,8 @@ async function renderSidebar() {
     li.append(handle, titleSpan, actions);
     list.appendChild(li);
   }
+
+  applySongFilter();
 }
 
 // --- Reader & Horizontal Pagination ---
@@ -1174,12 +1214,22 @@ window.addEventListener("keydown", (e) => {
 });
 
 window.addEventListener("resize", () => recalcPagination());
+window.addEventListener("orientationchange", () => setTimeout(recalcPagination, 150));
 window.addEventListener("online", updateNetworkStatus);
 window.addEventListener("offline", updateNetworkStatus);
 
 // --- DOM Bindings & Init ---
 async function init() {
   state.db = await openDB();
+
+  const readerViewport = document.getElementById("readerViewport");
+  if (readerViewport && "ResizeObserver" in window) {
+    let resizeRaf = 0;
+    new ResizeObserver(() => {
+      cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(recalcPagination);
+    }).observe(readerViewport);
+  }
 
   // Carica impostazioni salvate
   const savedSettings = await dbGet("meta", "settings");
@@ -1224,8 +1274,41 @@ async function init() {
   document.getElementById("setSelector").onchange = async (e) => {
     state.activeSetId = e.target.value;
     await dbPut("meta", { key: "activeSetId", value: state.activeSetId });
+    const filterInput = document.getElementById("songFilterInput");
+    if (filterInput) filterInput.value = "";
     await renderSidebar();
   };
+
+  const songFilterInput = document.getElementById("songFilterInput");
+  const btnClearSongFilter = document.getElementById("btnClearSongFilter");
+  if (songFilterInput) {
+    songFilterInput.addEventListener("input", applySongFilter);
+    songFilterInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const firstVisible = document.querySelector("#songList .song-item:not(.hidden)");
+        if (firstVisible && firstVisible.dataset.docId) {
+          e.preventDefault();
+          openDocument(firstVisible.dataset.docId);
+          songFilterInput.blur();
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        if (songFilterInput.value) {
+          songFilterInput.value = "";
+          applySongFilter();
+        } else {
+          songFilterInput.blur();
+        }
+      }
+    });
+  }
+  if (btnClearSongFilter && songFilterInput) {
+    btnClearSongFilter.onclick = () => {
+      songFilterInput.value = "";
+      applySongFilter();
+      songFilterInput.focus();
+    };
+  }
 
   document.getElementById("btnNewSet").onclick = async () => {
     const name = prompt("Nome del nuovo set (es. Serata Rock, Acustico):");

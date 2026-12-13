@@ -57,6 +57,10 @@
         <div class="sidebar-sub">
           <button class="btn btn-xs btn-full" id="btnSetAsIndex" title="Imposta documento aperto come Indice del set">📌 Imposta brano aperto come Indice</button>
         </div>
+        <div class="sidebar-search">
+          <input type="text" id="songFilterInput" class="sidebar-search-input" placeholder="🔍 Cerca titolo nel set..." aria-label="Cerca titolo nel set" autocomplete="off" />
+          <button type="button" id="btnClearSongFilter" class="btn btn-xs hidden" title="Pulisci ricerca" aria-label="Pulisci ricerca">✕</button>
+        </div>
         <div id="songListAnnouncer" class="sr-only" aria-live="polite"></div>
         <ul class="song-list" id="songList"></ul>
       </aside>
