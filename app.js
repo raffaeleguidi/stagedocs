@@ -1,6 +1,6 @@
 /* StageDocs PWA — Offline Google Docs Setlist & Lyrics Reader */
 
-const APP_VERSION = "v27";
+const APP_VERSION = "v28";
 const DB_NAME = "StageDocsDB";
 const DB_VERSION = 1;
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/documents.readonly";
@@ -906,7 +906,6 @@ async function openDocument(docId) {
   const entry = state.songEntry;
   state.songEntry = 0;
   let doc = await dbGet("docs", docId);
-
   // Se non è ancora in locale ma siamo online, prova a scaricarlo al volo
   if (!doc && navigator.onLine && state.accessToken) {
     try {
@@ -941,7 +940,9 @@ async function openDocument(docId) {
     });
   });
 
-  state.currentPage = entry < 0 ? Number.MAX_SAFE_INTEGER : 0;
+  // -1: arrivo da pagina oltre il limite → ultima pagina (come un libro);
+  // -2: navigazione diretta al brano precedente → prima pagina
+  state.currentPage = entry === -1 ? Number.MAX_SAFE_INTEGER : 0;
   await renderSidebar();
   requestAnimationFrame(() => {
     recalcPagination();
@@ -1009,7 +1010,7 @@ function goPage(delta) {
   // del set (goSongInSet gestisce già i limiti della scaletta)
   const set = getActiveSet();
   if (set && set.docIds.length > 0) {
-    goSongInSet(delta);
+    goSongInSet(delta, true);
   } else {
     recalcPagination();
     if (delta > 0) showToast("Fine brano", 900);
@@ -1236,11 +1237,13 @@ function initReaderSwipe() {
   });
 }
 
-function goSongInSet(delta) {
+function goSongInSet(delta, chained) {
   const set = getActiveSet();
   if (!set || set.docIds.length === 0) return;
-  // Direzione di ingresso nel brano, per l'animazione "pagina di un libro"
-  state.songEntry = delta;
+  // Direzione di ingresso nel brano, per l'animazione "pagina di un libro":
+  // chained (arrivo da pagina oltre il limite) atterra sull'ultima pagina se
+  // si torna indietro, la navigazione diretta (pulsanti/tasti) sulla prima.
+  state.songEntry = delta > 0 ? 1 : (chained ? -1 : -2);
   const idx = set.docIds.indexOf(state.activeDocId);
   if (idx === -1) {
     openDocument(set.docIds[0]);
