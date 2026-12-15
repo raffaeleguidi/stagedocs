@@ -1,4 +1,4 @@
-const CACHE_NAME = "stagedocs-shell-v26";
+const CACHE_NAME = "stagedocs-shell-v27";
 const ASSETS = [
   "./",
   "./index.html",

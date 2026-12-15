@@ -1,6 +1,6 @@
 /* StageDocs PWA — Offline Google Docs Setlist & Lyrics Reader */
 
-const APP_VERSION = "v26";
+const APP_VERSION = "v27";
 const DB_NAME = "StageDocsDB";
 const DB_VERSION = 1;
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/documents.readonly";
@@ -25,6 +25,7 @@ const state = {
   activeDocId: null,
   currentPage: 0,
   totalPages: 1,
+  songEntry: 0,
   wakeLock: null
 };
 
@@ -902,6 +903,8 @@ async function renderSidebar() {
 
 // --- Reader & Horizontal Pagination ---
 async function openDocument(docId) {
+  const entry = state.songEntry;
+  state.songEntry = 0;
   let doc = await dbGet("docs", docId);
 
   // Se non è ancora in locale ma siamo online, prova a scaricarlo al volo
@@ -938,9 +941,29 @@ async function openDocument(docId) {
     });
   });
 
-  state.currentPage = 0;
+  state.currentPage = entry < 0 ? Number.MAX_SAFE_INTEGER : 0;
   await renderSidebar();
-  requestAnimationFrame(() => recalcPagination());
+  requestAnimationFrame(() => {
+    recalcPagination();
+    if (entry !== 0) animateSongEntry(entry);
+  });
+}
+
+// Ingresso nel brano con l'animazione "pagina di un libro": il contenuto
+// scorre nella direzione di navigazione (entra da destra per il brano
+// successivo, da sinistra per il precedente)
+function animateSongEntry(delta) {
+  const metrics = getReaderMetrics();
+  if (!metrics || metrics.stepWidth <= 0) return;
+  const { pagesEl, stepWidth } = metrics;
+
+  pagesEl.classList.add("is-dragging"); // transizione disattivata per il posizionamento iniziale
+  pagesEl.style.transform = delta > 0
+    ? `translateX(${stepWidth}px)`
+    : `translateX(${-(state.currentPage * stepWidth + stepWidth)}px)`;
+  pagesEl.getBoundingClientRect(); // forza il reflow
+  pagesEl.classList.remove("is-dragging");
+  pagesEl.style.transform = `translateX(${-(state.currentPage * stepWidth)}px)`;
 }
 
 function getReaderMetrics() {
@@ -1216,6 +1239,8 @@ function initReaderSwipe() {
 function goSongInSet(delta) {
   const set = getActiveSet();
   if (!set || set.docIds.length === 0) return;
+  // Direzione di ingresso nel brano, per l'animazione "pagina di un libro"
+  state.songEntry = delta;
   const idx = set.docIds.indexOf(state.activeDocId);
   if (idx === -1) {
     openDocument(set.docIds[0]);
