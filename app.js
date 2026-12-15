@@ -1,6 +1,6 @@
 /* StageDocs PWA — Offline Google Docs Setlist & Lyrics Reader */
 
-const APP_VERSION = "v25";
+const APP_VERSION = "v26";
 const DB_NAME = "StageDocsDB";
 const DB_VERSION = 1;
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/documents.readonly";
@@ -980,11 +980,16 @@ function goPage(delta) {
   if (next >= 0 && next < state.totalPages) {
     state.currentPage = next;
     recalcPagination();
-  } else if (delta > 0 && next >= state.totalPages) {
-    recalcPagination();
-    showToast("Fine brano", 900);
+    return;
+  }
+  // Oltre l'ultima / la prima pagina: passa al brano successivo / precedente
+  // del set (goSongInSet gestisce già i limiti della scaletta)
+  const set = getActiveSet();
+  if (set && set.docIds.length > 0) {
+    goSongInSet(delta);
   } else {
     recalcPagination();
+    if (delta > 0) showToast("Fine brano", 900);
   }
 }
 
