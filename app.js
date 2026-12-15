@@ -1,6 +1,6 @@
 /* StageDocs PWA — Offline Google Docs Setlist & Lyrics Reader */
 
-const APP_VERSION = "v24";
+const APP_VERSION = "v25";
 const DB_NAME = "StageDocsDB";
 const DB_VERSION = 1;
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/documents.readonly";
@@ -1005,13 +1005,22 @@ function initReaderSwipe() {
   if (!viewport || !pagesEl) return;
 
   let swipe = null;
+  let touchSwipe = null;
   let suppressNextClick = false;
   let touchStart = null;
 
+  const canStart = () =>
+    document.getElementById("modalSearch").classList.contains("hidden") &&
+    document.getElementById("modalSettings").classList.contains("hidden");
+
   viewport.addEventListener("dragstart", (e) => e.preventDefault());
 
+  // --- Percorso Touch Events (iOS/Android) ---
+  // Su iOS WebKit i pointer events del tocco vengono annullati dal gesture
+  // recognizer nativo (WebKit bug 193962), quindi lo swipe col dito è guidato
+  // interamente dagli eventi touch, che arrivano sempre.
   viewport.addEventListener("touchstart", (e) => {
-    if (e.touches.length !== 1) return;
+    if (e.touches.length !== 1) { touchStart = null; return; }
     const t = e.touches[0];
     // Solo gli elementi interattivi conservano il comportamento nativo del tap;
     // su ogni altra parte blocchiamo subito il default del browser (scroll,
@@ -1019,16 +1028,69 @@ function initReaderSwipe() {
     // della pagina, non solo dal bordo.
     const interactive = !!e.target.closest("a, button, input, select, textarea");
     touchStart = { x: t.clientX, y: t.clientY, interactive };
-    if (!interactive) e.preventDefault();
+    if (!interactive && canStart()) e.preventDefault();
   }, { passive: false });
 
   viewport.addEventListener("touchmove", (e) => {
     if (!touchStart || e.touches.length !== 1) return;
     if (!touchStart.interactive) e.preventDefault();
+    if (touchStart.interactive || !canStart() || swipe) return;
+
+    const t = e.touches[0];
+    const dx = t.clientX - touchStart.x;
+    const dy = t.clientY - touchStart.y;
+
+    if (!touchSwipe) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        touchStart = null;
+        return;
+      }
+      if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
+
+      const metrics = getReaderMetrics();
+      if (!metrics || metrics.stepWidth <= 0) return;
+
+      touchSwipe = {
+        pointerId: -1,
+        startX: touchStart.x,
+        startTime: performance.now(),
+        dx: 0,
+        active: true,
+        stepWidth: metrics.stepWidth,
+        baseOffset: state.currentPage * metrics.stepWidth
+      };
+      pagesEl.classList.add("is-dragging");
+      viewport.classList.add("is-swiping");
+    }
+
+    touchSwipe.dx = dx;
+    const atStartEdge = state.currentPage === 0 && dx > 0;
+    const atEndEdge = state.currentPage >= state.totalPages - 1 && dx < 0;
+    const visualDx = (atStartEdge || atEndEdge) ? dx * 0.25 : dx;
+    pagesEl.style.transform = `translateX(${-touchSwipe.baseOffset + visualDx}px)`;
   }, { passive: false });
 
-  viewport.addEventListener("touchend", () => { touchStart = null; });
-  viewport.addEventListener("touchcancel", () => { touchStart = null; });
+  viewport.addEventListener("touchend", () => {
+    const wasTapCandidate = touchStart && !touchStart.interactive && canStart();
+    touchStart = null;
+    if (touchSwipe) {
+      const current = touchSwipe;
+      touchSwipe = null;
+      finishSwipe(current, true);
+    } else if (wasTapCandidate) {
+      setTimeout(collapseSidebarIfNarrow, 0);
+    }
+  });
+
+  viewport.addEventListener("touchcancel", () => {
+    touchStart = null;
+    if (!touchSwipe) return;
+    const current = touchSwipe;
+    touchSwipe = null;
+    finishSwipe(current, false);
+  });
+
+  // --- Percorso Pointer Events (mouse/pen su desktop) ---
 
   viewport.addEventListener("click", (e) => {
     if (!suppressNextClick) return;
@@ -1038,10 +1100,10 @@ function initReaderSwipe() {
   }, true);
 
   viewport.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch") return; // il tocco è gestito dagli eventi touch
     if (e.button !== 0 && e.pointerType === "mouse") return;
-    if (swipe) return;
-    if (!document.getElementById("modalSearch").classList.contains("hidden")) return;
-    if (!document.getElementById("modalSettings").classList.contains("hidden")) return;
+    if (swipe || touchSwipe) return;
+    if (!canStart()) return;
     if (e.target.closest("button, input, select, textarea")) return;
 
     const metrics = getReaderMetrics();
@@ -1060,14 +1122,10 @@ function initReaderSwipe() {
     };
   });
 
-  const endSwipe = (commit) => {
-    if (!swipe) return;
-    const current = swipe;
-    swipe = null;
-
+  const finishSwipe = (current, commit) => {
     pagesEl.classList.remove("is-dragging");
     viewport.classList.remove("is-swiping");
-    if (viewport.hasPointerCapture(current.pointerId)) {
+    if (current.pointerId >= 0 && viewport.hasPointerCapture(current.pointerId)) {
       try {
         viewport.releasePointerCapture(current.pointerId);
       } catch (_) {}
@@ -1099,6 +1157,13 @@ function initReaderSwipe() {
     } else {
       recalcPagination();
     }
+  };
+
+  const endSwipe = (commit) => {
+    if (!swipe) return;
+    const current = swipe;
+    swipe = null;
+    finishSwipe(current, commit);
   };
 
   viewport.addEventListener("pointermove", (e) => {
