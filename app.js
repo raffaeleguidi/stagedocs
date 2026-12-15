@@ -1,6 +1,6 @@
 /* StageDocs PWA — Offline Google Docs Setlist & Lyrics Reader */
 
-const APP_VERSION = "v23";
+const APP_VERSION = "v24";
 const DB_NAME = "StageDocsDB";
 const DB_VERSION = 1;
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/documents.readonly";
@@ -1013,22 +1013,18 @@ function initReaderSwipe() {
   viewport.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1) return;
     const t = e.touches[0];
-    touchStart = { x: t.clientX, y: t.clientY, isEdge: t.clientX < 40 };
-    if (touchStart.isEdge && !e.target.closest("a, button, input, select, textarea")) {
-      e.preventDefault();
-    }
+    // Solo gli elementi interattivi conservano il comportamento nativo del tap;
+    // su ogni altra parte blocchiamo subito il default del browser (scroll,
+    // selezione, gesture di sistema) così lo swipe parte da qualunque punto
+    // della pagina, non solo dal bordo.
+    const interactive = !!e.target.closest("a, button, input, select, textarea");
+    touchStart = { x: t.clientX, y: t.clientY, interactive };
+    if (!interactive) e.preventDefault();
   }, { passive: false });
 
   viewport.addEventListener("touchmove", (e) => {
     if (!touchStart || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    const dx = Math.abs(t.clientX - touchStart.x);
-    const dy = Math.abs(t.clientY - touchStart.y);
-    if (dx > 4 || touchStart.isEdge) {
-      e.preventDefault();
-    } else if (dy > 12) {
-      touchStart = null;
-    }
+    if (!touchStart.interactive) e.preventDefault();
   }, { passive: false });
 
   viewport.addEventListener("touchend", () => { touchStart = null; });
